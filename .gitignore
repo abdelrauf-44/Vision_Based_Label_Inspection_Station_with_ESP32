@@ -1,0 +1,15 @@
+# Local credentials and environments
+secrets.h
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+
+# Generated files and local editor settings
+__pycache__/
+*.py[cod]
+.vscode/
+output/
+runs/
+tmp/
