@@ -10,14 +10,15 @@
 
 ModbusIP mb;
 const int holding_register_address = 528;
-const int person_coil_address = 0;
+const int bottle_coil_address = 0;
+const int label_coil_address = 1;
 IPAddress modbus_server(192, 168, 100, 78);
 
 // ESP32 DevKit GPIO assignments.
-const uint8_t green_led_pin = 16;
+const uint8_t green_led_pin = 16;   // Labeled bottle (coil 1)
 const uint8_t yellow_led_pin = 17;  // Modbus server disconnected
 const uint8_t pwm_led_pin = 5;
-const uint8_t onboard_led_pin = 2;  // Person detected
+const uint8_t onboard_led_pin = 2;  // Bottle detected (coil 0)
 const uint8_t motor_in1_pin = 22;
 const uint8_t motor_in2_pin = 19;
 
@@ -28,7 +29,7 @@ static QueueHandle_t serial_log_queue;
 
 // Modbus read requests update these values when mb.task() handles their replies.
 uint16_t holding_register_value = 0;
-bool person_detected = false;
+bool inspection_coils[2] = {false, false};
 static hw_timer_t* motor_timer = NULL;
 
 const int pwm_frequency = 5000;
@@ -103,9 +104,9 @@ void output(void* parameter) {
   while (1) {
     if (xQueueReceive(output_queue, &output_command, 0) == pdTRUE) {
       switch (output_command) {
-        case 1:  // Person detected.
+        case 1:  // Bottle detected.
           digitalWrite(onboard_led_pin, HIGH);
-          strcpy(output_msg.message, "Person detected");
+          strcpy(output_msg.message, "Bottle detected");
           xQueueSend(serial_log_queue, &output_msg, 0);
           onboard_led_on = true;
           timerWrite(motor_timer, 0);
@@ -128,12 +129,12 @@ void output(void* parameter) {
           timerStop(motor_timer);
           break;
 
-        default:  // No person detected (coil value 0).
+        default:  // No bottle detected (coil value 0).
           digitalWrite(onboard_led_pin, LOW);
           digitalWrite(yellow_led_pin, LOW);
           yellow_led_on = false;
           onboard_led_on = false;
-          strcpy(output_msg.message, "No Person detected");
+          strcpy(output_msg.message, "No bottle detected");
           xQueueSend(serial_log_queue, &output_msg, 0);
           break;
       }
@@ -142,7 +143,7 @@ void output(void* parameter) {
       digitalWrite(yellow_led_pin, yellow_led_on);
     }
 
-    // Only run the motor when it is enabled and no person is detected.
+    // Only run the motor when it is enabled and no bottle is detected.
     if (!onboard_led_on && motor_enabled) {
       if (!motor_run_blocked) {
         if (!motor_timer_started) {
@@ -184,14 +185,27 @@ void wifi_TCP(void* parameter) {
   strcpy(wifi_msg.task_name, "wifi_TCP");
 
   int output_command = 0;
+  uint16_t coil_transaction = 0;
 
   while (1) {
     if (WiFi.status() == WL_CONNECTED) {
       if (mb.isConnected(modbus_server)) {
-        mb.readCoil(modbus_server, person_coil_address, &person_detected);
+        if (!mb.isTransaction(coil_transaction)) {
+          // Read both coils from address 0 in one request.
+          coil_transaction = mb.readCoil(modbus_server, bottle_coil_address, inspection_coils, 2,
+            [](Modbus::ResultCode result, uint16_t, void*) {
+              digitalWrite(green_led_pin,
+                           result == Modbus::EX_SUCCESS && inspection_coils[label_coil_address] ? HIGH : LOW);
+              return true;
+            });
+          if (coil_transaction == 0) {
+            digitalWrite(green_led_pin, LOW);
+          }
+        }
         mb.readHreg(modbus_server, holding_register_address, &holding_register_value);
         output_command = 0;
       } else {
+        digitalWrite(green_led_pin, LOW);
         mb.connect(modbus_server);
         output_command = 2;
       }
@@ -199,7 +213,7 @@ void wifi_TCP(void* parameter) {
       // Process replies before sending the latest detection state to output().
       mb.task();
       if (output_command != 2) {
-        output_command = int(person_detected);
+        output_command = int(inspection_coils[bottle_coil_address]);
         xQueueSend(output_queue, &output_command, 0);
       } else {
         strcpy(wifi_msg.message, "server is out");
@@ -207,6 +221,7 @@ void wifi_TCP(void* parameter) {
         xQueueSend(output_queue, &output_command, 0);
       }
     } else {
+      digitalWrite(green_led_pin, LOW);
       strcpy(wifi_msg.message, "wifi is out");
       xQueueSend(serial_log_queue, &wifi_msg, 0);
     }
@@ -232,6 +247,7 @@ void setup() {
   pinMode(onboard_led_pin, OUTPUT);
   pinMode(yellow_led_pin, OUTPUT);
   pinMode(green_led_pin, OUTPUT);
+  digitalWrite(green_led_pin, LOW);
   pinMode(motor_in1_pin, OUTPUT);
   pinMode(motor_in2_pin, OUTPUT);
   ledcAttach(pwm_led_pin, pwm_frequency, pwm_resolution);

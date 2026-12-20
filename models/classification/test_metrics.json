@@ -1,0 +1,16 @@
+{
+  "split": "test",
+  "correct": 30,
+  "total": 31,
+  "top1_accuracy": 0.967741935483871,
+  "confusion_actual_by_predicted": {
+    "labeled": {
+      "labeled": 13,
+      "unlabeled": 1
+    },
+    "unlabeled": {
+      "labeled": 0,
+      "unlabeled": 17
+    }
+  }
+}

@@ -1,0 +1,6 @@
+matplotlib
+numpy
+opencv-python
+pyModbusTCP==0.3.1
+torch
+ultralytics==8.4.234
